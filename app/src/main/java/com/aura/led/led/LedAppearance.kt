@@ -40,6 +40,23 @@ object LedAppearance {
      */
     const val BREATH_MIN_LEVEL = 0.05f
 
+    /**
+     * The same 3 s breath, expressed as the vendor HAL's four stages, for the ring's own hardware
+     * fade: 1 200 ms rise, 300 ms hold, 1 200 ms fall, 300 ms pause.
+     */
+    const val BREATH_RISE_MS = 1_200
+    const val BREATH_HOLD_MS = 300
+    const val BREATH_FALL_MS = 1_200
+    const val BREATH_PAUSE_MS = 300
+
+    /**
+     * `onMs`/`offMs` of `setCustomLight` carry two 16-bit timings each: the vendor HAL unpacks them
+     * into the driver's `period` (rise hold fall pause) and the chip runs the fade itself (issue #6,
+     * measured on OS4.0.8.0.XPJEUXM). A plain millisecond value would be read as a huge rise time.
+     */
+    fun packedMs(firstMs: Int, secondMs: Int): Int =
+        ((firstMs and 0xFFFF) shl 16) or (secondMs and 0xFFFF)
+
     fun clampBrightness(percent: Int): Int =
         percent.coerceIn(MIN_BRIGHTNESS_PERCENT, MAX_BRIGHTNESS_PERCENT)
 

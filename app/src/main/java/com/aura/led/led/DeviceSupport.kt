@@ -4,8 +4,10 @@ package com.aura.led.led
  * Whether Aura's LED backend can drive this device, from the two things the app can actually know:
  * the device identity, and the verdict of the LED test itself.
  *
- * The only backend is `miui.lights.ILightsManager`, a HyperOS service ([ShizukuLEDController]), so on
- * any other device family every LED command fails. The v0.6.0 data says exactly that: 12 LED tests
+ * The Binder backend is `miui.lights.ILightsManager`, a HyperOS service ([ShizukuLEDController]). A
+ * rooted ROM without that service can still drive the ring through the driver's sysfs nodes
+ * ([SysfsLed], issue #7), but a stock phone outside the family has neither, so every LED command
+ * fails there. The v0.6.0 data says exactly that: 12 LED tests
  * run on non-Xiaomi phones, 12 failures, and not one `led_emitted` — while the setup funnel recorded
  * those installs as if they were users. Saying so before the user goes through the Shizuku setup is
  * the point of the identity rule.

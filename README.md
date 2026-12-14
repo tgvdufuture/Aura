@@ -151,6 +151,7 @@ HyperOS lights the ring itself too. In **Settings**, turn off the **HyperOS noti
 - **`notification/AuraNotificationListener`**: detects notifications (`NotificationListenerService`) and only emits a LED command while the device is not actively used (screen off or locked).
 - **`engine/RuleEngine`**: resolves the rule according to the contact → group → app priority.
 - **`led/ShizukuLEDController`**: drives the rings via the `miui.lights.ILightsManager` system service (`setCustomLight`), using Shizuku when authorized or `su` on rooted devices. The color is arbitrary (RGB) and the LED turns off automatically after the timeout.
+- **`led/SysfsLed`**: fallback for a rooted ROM that has the ring driver but no `miui.lights` service (ported OEM ROM, AOSP/GSI). It writes the AW21024 sysfs nodes directly (`hwen`, `brightness`, `rgbcolor`, `effect`, `period`, `run`), and Aura keeps the auto-off itself. This path is built from issue #7 and is not yet measured on hardware by the project.
 - **`notification/FullNotificationReader`**: when Android hides notification content on the lock screen, the listener only receives a redacted version (empty title/text). Aura then recovers the full content via `dumpsys notification --noredact` (run through Shizuku or root) so contact/group rules — and their animations — keep working while the screen is off.
 - **`data/`**: local persistence of rules and settings with **Room**.
 - **`ui/`**: **Jetpack Compose** UI.

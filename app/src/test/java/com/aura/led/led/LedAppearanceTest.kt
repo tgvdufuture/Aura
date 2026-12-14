@@ -2,6 +2,7 @@ package com.aura.led.led
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,12 +79,14 @@ class LedAppearanceTest {
                 !led.contains("STYLE_MARKER_RESET"),
         )
         assertTrue(
-            "the strip is claimed before the frames, so no earlier auto-off can cut the breath",
-            breathing.indexOf("transactLightBinder(0, MODE_STEADY, onMs.toInt(), 0, STYLE_CAMERA)") in
-                0 until breathing.indexOf("animationJob"),
+            "on a version that draws frames, the strip is claimed before them, so no earlier auto-off can cut the breath",
+            breathing.substringAfter("val claimed =").let { framePath ->
+                framePath.indexOf("transactLightBinder(0, MODE_STEADY, onMs.toInt(), 0, STYLE_CAMERA)") in
+                    0 until framePath.indexOf("animationJob")
+            },
         )
         assertTrue(
-            "a breath that cannot draw frames still lights the ring, steady, for the whole duration",
+            "a breath that cannot draw frames still lights the ring for the whole duration",
             breathing.contains("if (!canDrawFrames)") &&
                 breathing.substringAfter("if (!canDrawFrames) {").substringBefore("}")
                     .contains("setWithSpacedClear("),
@@ -102,7 +105,11 @@ class LedAppearanceTest {
         assertTrue(
             "on a version that draws frames the black frame is the clear that sticks, the ring's own off comes on top",
             led.substringAfter("private fun clearFrames").substringBefore("private fun startBreathing")
-                .let { it.contains("if (canDrawFrames) sendColourFrame(hasShizukuAccess(), 0)") && it.contains("turnOffLight()") },
+                .let {
+                    // A sysfs device draws no frames at all, so there is no black frame to send there.
+                    it.contains("if (canDrawFrames && !useSysfs()) sendColourFrame(hasShizukuAccess(), 0)") &&
+                        it.contains("turnOffLight()")
+                },
         )
         assertTrue(
             "the permission check must run once, not between two frames",
@@ -152,6 +159,51 @@ class LedAppearanceTest {
             led.contains("LedAppearance.fadeColor") &&
                 led.contains("fadeJob?.cancel()") &&
                 led.contains("ledBrightnessPercent"),
+        )
+    }
+
+    @Test
+    fun `the hardware breath packs two 16 bit timings and keeps the 3 s cycle`() {
+        val on = LedAppearance.packedMs(LedAppearance.BREATH_RISE_MS, LedAppearance.BREATH_HOLD_MS)
+        val off = LedAppearance.packedMs(LedAppearance.BREATH_FALL_MS, LedAppearance.BREATH_PAUSE_MS)
+
+        // 1 200 ms rise << 16 | 300 ms hold: what the HAL unpacks into the driver's period.
+        assertEquals(0x04B0012C, on)
+        assertEquals(0x04B0012C, off)
+        assertEquals(LedAppearance.BREATH_RISE_MS, on ushr 16)
+        assertEquals(LedAppearance.BREATH_HOLD_MS, on and 0xFFFF)
+        assertEquals(
+            LedAppearance.BREATH_CYCLE_MS,
+            (LedAppearance.BREATH_RISE_MS + LedAppearance.BREATH_HOLD_MS +
+                LedAppearance.BREATH_FALL_MS + LedAppearance.BREATH_PAUSE_MS).toLong(),
+        )
+    }
+
+    @Test
+    fun `where frames are dropped the ring breathes from one packed call`() {
+        val led = source("app/src/main/java/com/aura/led/led/Led.kt").readText()
+        val block = led.substringAfter("if (!canDrawFrames) {")
+            .substringBefore("return Result.success(true)")
+
+        assertTrue(
+            "the steady fallback is gone: the packed pattern replaces it",
+            block.contains("LedAppearance.packedMs(LedAppearance.BREATH_RISE_MS") &&
+                block.contains("LedAppearance.packedMs(LedAppearance.BREATH_FALL_MS") &&
+                !block.contains("MODE_STEADY, onMs.toInt(), 0"),
+        )
+        assertFalse(
+            "one setCustomLight carries the whole pattern, so no frame envelope runs there",
+            block.contains("breathLevel") || block.contains("sendColourFrame"),
+        )
+        assertTrue(
+            "Aura owns the off, because the service caps the pattern at 30 s",
+            block.contains("animationJob = scope.launch") &&
+                block.contains("delay(onMs)") &&
+                block.contains("turnOffLight()"),
+        )
+        assertTrue(
+            "a cancelled hardware breath must still be cleared",
+            block.contains("breathOnRing = true"),
         )
     }
 

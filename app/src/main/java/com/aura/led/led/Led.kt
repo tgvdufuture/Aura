@@ -48,6 +48,9 @@ object ColorMapper {
  * Drives the back LED strip through the HyperOS `miui.lights.ILightsManager` service
  * (`setCustomLight`, transaction 4), called through Shizuku or a root shell.
  *
+ * On a rooted ROM that has the ring driver but no such service, the same calls go to the driver's
+ * sysfs nodes instead (see [SysfsLed], issue #7).
+ *
  * The Parcel is written manually to avoid linking against the hidden `miui.lights`
  * platform class (hidden-API enforcement would block the generated AIDL stub).
  */
@@ -139,6 +142,7 @@ class ShizukuLEDController : LEDController {
             ?: return Result.failure(IllegalArgumentException("Bad color: $colorHex"))
         cancelEffects()
         val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
+        if (useSysfs()) return SysfsLed.steady(dimmed, ledTimeoutMs)
         if (fadeEnabled && canDrawFrames) return fade(dimmed)
         return setWithSpacedClear(dimmed, MODE_STEADY, ledTimeoutMs.toInt(), 0)
     }
@@ -159,7 +163,9 @@ class ShizukuLEDController : LEDController {
         val color = ColorMapper.hexToInt(colorHex)
             ?: return Result.failure(IllegalArgumentException("Bad color: $colorHex"))
         cancelEffects()
-        return setWithClear(LedAppearance.dim(color, ledBrightnessPercent), MODE_STEADY, PREVIEW_DRAG_ON_MS)
+        val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
+        if (useSysfs()) return SysfsLed.steady(dimmed, PREVIEW_DRAG_ON_MS.toLong())
+        return setWithClear(dimmed, MODE_STEADY, PREVIEW_DRAG_ON_MS)
     }
 
     /**
@@ -170,7 +176,9 @@ class ShizukuLEDController : LEDController {
     fun settleColor(colorHex: String): Result<Boolean> {
         val color = ColorMapper.hexToInt(colorHex)
             ?: return Result.failure(IllegalArgumentException("Bad color: $colorHex"))
-        return setWithClear(LedAppearance.dim(color, ledBrightnessPercent), MODE_STEADY, PREVIEW_SETTLE_ON_MS)
+        val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
+        if (useSysfs()) return SysfsLed.steady(dimmed, PREVIEW_SETTLE_ON_MS.toLong())
+        return setWithClear(dimmed, MODE_STEADY, PREVIEW_SETTLE_ON_MS)
     }
 
     /**
@@ -181,7 +189,9 @@ class ShizukuLEDController : LEDController {
         val color = ColorMapper.hexToInt(colorHex)
             ?: return Result.failure(IllegalArgumentException("Bad color: $colorHex"))
         cancelEffects()
-        return setWithClear(LedAppearance.dim(color, ledBrightnessPercent), MODE_STEADY, PREVIEW_FLASH_ON_MS)
+        val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
+        if (useSysfs()) return SysfsLed.steady(dimmed, PREVIEW_FLASH_ON_MS.toLong())
+        return setWithClear(dimmed, MODE_STEADY, PREVIEW_FLASH_ON_MS)
     }
 
     override fun startAnimation(animationId: String, colorHex: String): Result<Boolean> {
@@ -191,12 +201,9 @@ class ShizukuLEDController : LEDController {
             Animations.BREATHING -> startBreathing(color)
             Animations.CHARGING -> {
                 cancelEffects()
-                setWithSpacedClear(
-                    LedAppearance.dim(color, ledBrightnessPercent),
-                    MODE_FLASH,
-                    1000,
-                    1000,
-                )
+                val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
+                if (useSysfs()) return SysfsLed.breath(dimmed, ledTimeoutMs)
+                setWithSpacedClear(dimmed, MODE_FLASH, 1000, 1000)
             }
             Animations.RAINBOW -> startEmulated(rainbowColors())
             Animations.POLICE -> startEmulated(listOf(0xFF0000, 0x0000FF))
@@ -237,7 +244,7 @@ class ShizukuLEDController : LEDController {
      * is the only thing left to extinguish.
      */
     private fun clearFrames() {
-        if (canDrawFrames) sendColourFrame(hasShizukuAccess(), 0)
+        if (canDrawFrames && !useSysfs()) sendColourFrame(hasShizukuAccess(), 0)
         turnOffLight()
     }
 
@@ -250,8 +257,9 @@ class ShizukuLEDController : LEDController {
      * 2026-11-07). Where frames do not apply, the steady colour is lit instead (see
      * [canDrawFrames]).
      *
-     * `flashMode = MODE_BREATH` is still not used: the camera scene ignores it and the effect is
-     * identical to Flashing (report 2026-11-06).
+     * `flashMode = MODE_BREATH` is still not used: it was sent as unpacked 2000/2000, which the HAL
+     * reads as rise 0 / hold 2000 / fall 0 — a flash (issue #6). The packed timings below use
+     * flashMode 0, which loops the pattern.
      */
     private fun startBreathing(color: Int): Result<Boolean> {
         val useShizuku = hasShizukuAccess()
@@ -261,14 +269,33 @@ class ShizukuLEDController : LEDController {
         cancelEffects()
         val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
         val onMs = ledTimeoutMs
+        if (useSysfs()) return SysfsLed.breath(dimmed, onMs)
         val deadline = System.currentTimeMillis() + onMs
         // Resolve the backend once: the Shizuku permission check is two IPC round-trips, and
         // running it between two frames would make the breath stutter.
         fun sendFrame(frameColor: Int): Result<Boolean> = sendColourFrame(useShizuku, frameColor)
         if (!canDrawFrames) {
-            // Nothing left to draw frames with: a steady light for the whole duration beats a ring
-            // that blinks through the first frames and then stays dark.
-            return setWithSpacedClear(dimmed, MODE_STEADY, onMs.toInt(), 0)
+            // HyperOS 4 drops every frame, but the vendor HAL still runs the chip's own fade:
+            // onMs and offMs are two packed 16-bit timings (rise<<16|hold, fall<<16|pause) and
+            // flashMode 0 loops them (issue #6, measured on OS4.0.8.0.XPJEUXM). One call, no IPC
+            // per frame, and no same-priority skip because the clear above resets the strip.
+            val applied = setWithSpacedClear(
+                dimmed,
+                MODE_STEADY,
+                LedAppearance.packedMs(LedAppearance.BREATH_RISE_MS, LedAppearance.BREATH_HOLD_MS),
+                LedAppearance.packedMs(LedAppearance.BREATH_FALL_MS, LedAppearance.BREATH_PAUSE_MS),
+            )
+            if (applied.isFailure) return applied
+            breathOnRing = true
+            // The service caps the pattern at 30 s, so Aura still owns the off at its own duration.
+            animationJob = scope.launch {
+                delay(onMs)
+                if (isActive) {
+                    breathOnRing = false
+                    turnOffLight()
+                }
+            }
+            return Result.success(true)
         }
         // The colour transaction has no timer, so the camera scene is claimed for the whole breath
         // or its auto-off extinguishes it at its own deadline.
@@ -337,6 +364,7 @@ class ShizukuLEDController : LEDController {
         if (!hasShizukuAccess() && !RootManager.isAvailable()) {
             return Result.failure(IllegalStateException("Shizuku and root unavailable"))
         }
+        if (useSysfs()) return SysfsLed.steady(color, onMs.toLong())
         val cleared = transactLight(0, MODE_STEADY, ledTimeoutMs.toInt(), 0)
         if (cleared.isFailure) return cleared
         // Block briefly; callers run on background dispatcher threads only.
@@ -354,6 +382,7 @@ class ShizukuLEDController : LEDController {
         if (!hasShizukuAccess() && !RootManager.isAvailable()) {
             return Result.failure(IllegalStateException("Shizuku and root unavailable"))
         }
+        if (useSysfs()) return if (color == 0) SysfsLed.off() else SysfsLed.steady(color, onMs.toLong())
         if (color != 0) {
             val cleared = transactLight(0, MODE_STEADY, ledTimeoutMs.toInt(), 0)
             if (cleared.isFailure) return cleared
@@ -503,6 +532,30 @@ class ShizukuLEDController : LEDController {
                 reply.recycle()
             }
         }.onFailure { Log.e("AuraLed", "setCustomLight failed", it) }
+    }
+
+    /**
+     * True when this call has to go straight to the ring driver's nodes (issue #7).
+     *
+     * Three answers, and all of them are needed: Shizuku is not granted, root is held, and
+     * `miui.lights` is absent from ServiceManager — a ported OEM ROM or an AOSP/GSI build keeps the
+     * kernel driver without the HyperOS service. A phone that has the service keeps the Binder path
+     * even when it is rooted, so nothing that works today changes behaviour. The answer is probed
+     * once per process: the service cannot appear or leave while the app runs.
+     */
+    @Volatile
+    private var sysfsMode: Boolean? = null
+
+    private fun useSysfs(): Boolean {
+        if (hasShizukuAccess()) return false
+        sysfsMode?.let { return it }
+        if (!RootManager.isAvailable()) return false
+        val check = RootManager.run("service check $SERVICE").getOrNull()
+        val serviceThere = check != null && check.exitCode == 0 &&
+            check.stdout.contains("found") && !check.stdout.contains("not found")
+        val use = !serviceThere && SysfsLed.isPresent()
+        sysfsMode = use
+        return use
     }
 
     private fun hasShizukuAccess(): Boolean = runCatching {
