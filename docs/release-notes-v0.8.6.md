@@ -1,4 +1,4 @@
-# Aura 0.9.0
+# Aura 0.8.6
 
 Two answers to reports from the ring.
 
