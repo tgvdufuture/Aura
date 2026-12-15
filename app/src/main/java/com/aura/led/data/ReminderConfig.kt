@@ -14,6 +14,8 @@ data class ReminderConfig(
     val quietEnd: String = DEFAULT_QUIET_END,
     /** Silence the arrival light too, not only the reminder loop, inside the window. */
     val quietAllLights: Boolean = DEFAULT_QUIET_ALL_LIGHTS,
+    /** Unlocking the phone ends the reminder for the notifications already looked at. */
+    val unlockCountsAsSeen: Boolean = DEFAULT_UNLOCK_COUNTS_AS_SEEN,
 ) {
     /**
      * True when the quiet-hours window should keep the ring dark for every light Aura drives.
@@ -34,6 +36,9 @@ data class ReminderConfig(
 
         /** On by default: a quiet window that still flashes is the defect users report. */
         const val DEFAULT_QUIET_ALL_LIGHTS = true
+
+        /** Off by default: the reminder keeps running after an unlock unless the user opts in. */
+        const val DEFAULT_UNLOCK_COUNTS_AS_SEEN = false
     }
 }
 

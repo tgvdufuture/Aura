@@ -72,6 +72,8 @@ class StringResourceParityTest {
         "reminder_interval_limited",
         "reminder_quiet_all_lights",
         "reminder_quiet_all_lights_hint",
+        "reminder_unlock_seen",
+        "reminder_unlock_seen_hint",
         "lighting_mode",
         "led_appearance",
         "led_brightness",

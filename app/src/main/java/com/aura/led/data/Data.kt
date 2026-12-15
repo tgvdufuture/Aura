@@ -32,6 +32,7 @@ object SettingsKeys {
     const val REMINDER_QUIET_START = "reminderQuietStart"
     const val REMINDER_QUIET_END = "reminderQuietEnd"
     const val REMINDER_QUIET_ALL_LIGHTS = "reminderQuietAllLights"
+    const val REMINDER_UNLOCK_COUNTS_AS_SEEN = "reminderUnlockCountsAsSeen"
 }
 
 @Entity(tableName = "app_rules")

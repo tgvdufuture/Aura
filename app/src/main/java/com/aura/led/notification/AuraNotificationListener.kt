@@ -3,13 +3,18 @@ package com.aura.led.notification
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.content.ContextCompat
 import com.aura.led.analytics.Analytics
 import com.aura.led.analytics.AnalyticsEvents
 import com.aura.led.data.AppDatabase
@@ -100,6 +105,17 @@ class AuraNotificationListener : NotificationListenerService() {
     /** When the current loop started; a configured duration is counted from here (wall clock). */
     private var reminderStartedAtMs = 0L
 
+    /**
+     * Explicit unlock event. A reminder tick only fires once per interval, so a quick look at the
+     * phone (shorter than that interval) would otherwise not count as "seen".
+     */
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_USER_PRESENT) return
+            scope.launch { markSeenOnUnlock() }
+        }
+    }
+
     private suspend fun loadReminderConfig(): ReminderConfig {
         val enabled = repository.getBoolSetting(SettingsKeys.REMINDER_ENABLED, false)
         val intervalMs = repository.getSetting(
@@ -116,6 +132,10 @@ class AuraNotificationListener : NotificationListenerService() {
             SettingsKeys.REMINDER_QUIET_ALL_LIGHTS,
             ReminderConfig.DEFAULT_QUIET_ALL_LIGHTS,
         )
+        val unlockCountsAsSeen = repository.getBoolSetting(
+            SettingsKeys.REMINDER_UNLOCK_COUNTS_AS_SEEN,
+            ReminderConfig.DEFAULT_UNLOCK_COUNTS_AS_SEEN,
+        )
         return ReminderConfig(
             enabled = enabled,
             intervalMs = ReminderInterval.clamp(intervalMs),
@@ -123,6 +143,7 @@ class AuraNotificationListener : NotificationListenerService() {
             quietStart = start,
             quietEnd = end,
             quietAllLights = quietAllLights,
+            unlockCountsAsSeen = unlockCountsAsSeen,
         )
     }
 
@@ -148,6 +169,16 @@ class AuraNotificationListener : NotificationListenerService() {
         }
     }
 
+    /** "Unlock counts as seen": stops the reminder for the notifications the user just looked at. */
+    private suspend fun markSeenOnUnlock() {
+        if (!currentReminderConfig().unlockCountsAsSeen) return
+        if (active.isEmpty()) return
+        active.clear()
+        reminderJob?.cancel()
+        reminderJob = null
+        Log.d(TAG, "unlocked -> notifications marked as seen, reminder stopped")
+    }
+
     /**
      * Tick sequence: gates -> resync against the real status bar -> select -> emit -> delay.
      * Runs on the serialized scope, so reminder emissions never interleave with the
@@ -168,17 +199,27 @@ class AuraNotificationListener : NotificationListenerService() {
             // Pause while the user is using the phone or night suppression applies. The gate is the
             // arrival light's, not `isScreenOn()` alone: a lock screen (and the Always-On Display that
             // keeps it interactive on HyperOS) is not the user using the phone, and gating on it here
-            // is what let the ring flash once and never repeat (discussion #1, 2026-11-12).
+            // is what let the ring flash once and never repeat (discussion #1, 2026-11-12). With
+            // "unlock counts as seen" on, an unlocked, awake phone ends the reminder instead of waiting.
             val screenOn = isScreenOn()
             val locked = isLocked()
-            if (ReminderGate.userIsActive(screenOn, locked) || isSuppressedAtNight()) {
-                Log.d(TAG, "reminder tick skipped (screen on=$screenOn locked=$locked night=${isSuppressedAtNight()})")
-            } else {
-                if (!pruneTrackedAgainstStatusBar()) return
-                val entry = nextReminderEntry()
-                if (entry == null) return
-                Log.d(TAG, "reminder flash for key=${entry.key}")
-                emit(entry.command)
+            val suppressedAtNight = isSuppressedAtNight()
+            when (ReminderGate.action(screenOn, locked, suppressedAtNight, config.unlockCountsAsSeen)) {
+                ReminderAction.MARK_SEEN -> {
+                    active.clear()
+                    Log.d(TAG, "reminder loop stopped: unlocked, notifications count as seen")
+                    return
+                }
+                ReminderAction.WAIT -> {
+                    Log.d(TAG, "reminder tick skipped (screen on=$screenOn locked=$locked night=$suppressedAtNight)")
+                }
+                ReminderAction.FLASH -> {
+                    if (!pruneTrackedAgainstStatusBar()) return
+                    val entry = nextReminderEntry()
+                    if (entry == null) return
+                    Log.d(TAG, "reminder flash for key=${entry.key}")
+                    emit(entry.command)
+                }
             }
             // The ring must go dark between two flashes: when the LED stays on longer than the
             // configured interval, the reminder used to keep it lit across ticks.
@@ -248,6 +289,15 @@ class AuraNotificationListener : NotificationListenerService() {
         repository = RuleRepository(db.ruleDao())
         engine = RuleEngine(repository)
         led = ShizukuLEDController()
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                userPresentReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                // System broadcast (protected): RECEIVER_EXPORTED is what delivers it reliably on Android 14+.
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        }.onFailure { Log.w(TAG, "user-present receiver not registered", it) }
         scope.launch {
             val ms = repository.getSetting(SettingsKeys.LED_TIMEOUT_MS, "10000").toLongOrNull() ?: 10_000L
             ShizukuLEDController.ledTimeoutMs = ms.coerceIn(1_000L, 30_000L)
@@ -265,6 +315,7 @@ class AuraNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(userPresentReceiver) }
         scope.cancel()
         super.onDestroy()
     }

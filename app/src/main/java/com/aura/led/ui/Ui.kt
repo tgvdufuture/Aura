@@ -433,6 +433,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val quietStart: String = ReminderConfig.DEFAULT_QUIET_START,
         val quietEnd: String = ReminderConfig.DEFAULT_QUIET_END,
         val quietAllLights: Boolean = ReminderConfig.DEFAULT_QUIET_ALL_LIGHTS,
+        val unlockCountsAsSeen: Boolean = ReminderConfig.DEFAULT_UNLOCK_COUNTS_AS_SEEN,
     )
 
     private val _reminder = MutableStateFlow(ReminderState())
@@ -451,6 +452,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 quietStart = state.quietStart,
                 quietEnd = state.quietEnd,
                 quietAllLights = state.quietAllLights,
+                unlockCountsAsSeen = state.unlockCountsAsSeen,
             )
         )
     }
@@ -519,6 +521,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.setSetting(SettingsKeys.REMINDER_QUIET_END, normalizedEnd)
         }
         Analytics.track(AnalyticsEvents.REMINDER_QUIET_HOURS_CHANGED)
+    }
+
+    /** Whether unlocking the phone counts as seen and stops the reminder for looked-at notifications. */
+    fun setReminderUnlockCountsAsSeen(enabled: Boolean) {
+        if (_reminder.value.unlockCountsAsSeen == enabled) return
+        _reminder.value = _reminder.value.copy(unlockCountsAsSeen = enabled)
+        pushReminderToListener(_reminder.value)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setBoolSetting(SettingsKeys.REMINDER_UNLOCK_COUNTS_AS_SEEN, enabled)
+        }
     }
 
     /** Whether the quiet-hours window also mutes the arrival light, not only the reminder loop. */
@@ -1197,6 +1209,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SettingsKeys.REMINDER_QUIET_ALL_LIGHTS,
                 ReminderConfig.DEFAULT_QUIET_ALL_LIGHTS,
             )
+            val unlockCountsAsSeen = repository.getBoolSetting(
+                SettingsKeys.REMINDER_UNLOCK_COUNTS_AS_SEEN,
+                ReminderConfig.DEFAULT_UNLOCK_COUNTS_AS_SEEN,
+            )
             _reminder.value = ReminderState(
                 enabled = enabled,
                 intervalMs = ReminderInterval.clamp(intervalMs),
@@ -1204,6 +1220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 quietStart = quietStart,
                 quietEnd = quietEnd,
                 quietAllLights = quietAllLights,
+                unlockCountsAsSeen = unlockCountsAsSeen,
             )
         }
         // Single serialized worker for previews. collectLatest cancels the pending settle
@@ -1605,6 +1622,7 @@ fun SettingsScreen(
                 onDurationChange = viewModel::setReminderDuration,
                 onQuietHoursChange = viewModel::setQuietHours,
                 onQuietAllLightsChange = viewModel::setQuietAllLights,
+                onUnlockCountsAsSeenChange = viewModel::setReminderUnlockCountsAsSeen,
             ) }
             item {
                 AnalyticsCard(
@@ -2251,6 +2269,7 @@ private fun ReminderCard(
     onDurationChange: (Long) -> Unit,
     onQuietHoursChange: (String, String) -> Unit,
     onQuietAllLightsChange: (Boolean) -> Unit,
+    onUnlockCountsAsSeenChange: (Boolean) -> Unit,
 ) {
     var editingField by remember { mutableStateOf<QuietField?>(null) }
 
@@ -2300,6 +2319,15 @@ private fun ReminderCard(
                         )
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.reminder_unlock_seen), modifier = Modifier.weight(1f))
+                    Switch(checked = state.unlockCountsAsSeen, onCheckedChange = onUnlockCountsAsSeenChange)
+                }
+                Text(
+                    stringResource(R.string.reminder_unlock_seen_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(stringResource(R.string.reminder_quiet_hours), style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

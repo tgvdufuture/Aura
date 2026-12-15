@@ -90,6 +90,8 @@
     <string name="reminder_quiet_all_lights">Couper toutes les lumières</string>
     <string name="reminder_quiet_all_lights_hint">Aucune lumière pendant cette plage.</string>
     <string name="reminder_quiet_disabled_hint">Désactivées (début = fin).</string>
+    <string name="reminder_unlock_seen">Le déverrouillage compte comme vu</string>
+    <string name="reminder_unlock_seen_hint">Arrête le rappel pour les notifications déjà consultées.</string>
 
     <string name="default_color">Couleur par défaut</string>
     <string name="lighting_mode">Mode d\'éclairage</string>

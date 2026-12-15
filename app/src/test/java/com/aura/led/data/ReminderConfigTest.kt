@@ -39,6 +39,7 @@ class ReminderConfigTest {
         assertEquals(ReminderDuration.UNTIL_DISMISSED, ReminderConfig().durationMs)
         assertEquals("23:00", ReminderConfig().quietStart)
         assertEquals("07:00", ReminderConfig().quietEnd)
+        assertEquals(false, ReminderConfig().unlockCountsAsSeen)
     }
 
     // ---- ReminderDuration.clamp ----

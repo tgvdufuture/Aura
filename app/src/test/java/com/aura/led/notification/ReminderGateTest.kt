@@ -1,5 +1,6 @@
 package com.aura.led.notification
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,5 +31,90 @@ class ReminderGateTest {
     fun `a dark screen is never in use`() {
         assertFalse(ReminderGate.userIsActive(screenOn = false, locked = false))
         assertFalse(ReminderGate.userIsActive(screenOn = false, locked = true))
+    }
+
+    @Test
+    fun `an unlock ends the reminder only when the option is on`() {
+        assertEquals(
+            ReminderAction.MARK_SEEN,
+            ReminderGate.action(
+                screenOn = true,
+                locked = false,
+                suppressedAtNight = false,
+                unlockCountsAsSeen = true,
+            ),
+        )
+        assertEquals(
+            "with the option off, an unlock keeps the historical wait behaviour",
+            ReminderAction.WAIT,
+            ReminderGate.action(
+                screenOn = true,
+                locked = false,
+                suppressedAtNight = false,
+                unlockCountsAsSeen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `a locked screen never counts as seen`() {
+        assertEquals(
+            ReminderAction.FLASH,
+            ReminderGate.action(
+                screenOn = true,
+                locked = true,
+                suppressedAtNight = false,
+                unlockCountsAsSeen = true,
+            ),
+        )
+        assertEquals(
+            ReminderAction.FLASH,
+            ReminderGate.action(
+                screenOn = false,
+                locked = true,
+                suppressedAtNight = false,
+                unlockCountsAsSeen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `night suppression still pauses ticks`() {
+        assertEquals(
+            ReminderAction.WAIT,
+            ReminderGate.action(
+                screenOn = false,
+                locked = true,
+                suppressedAtNight = true,
+                unlockCountsAsSeen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `an unlock during quiet hours still counts as seen`() {
+        assertEquals(
+            "the user looked at the phone, so the reminder must not come back after quiet hours",
+            ReminderAction.MARK_SEEN,
+            ReminderGate.action(
+                screenOn = true,
+                locked = false,
+                suppressedAtNight = true,
+                unlockCountsAsSeen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `screen off and out of quiet hours flashes`() {
+        assertEquals(
+            ReminderAction.FLASH,
+            ReminderGate.action(
+                screenOn = false,
+                locked = false,
+                suppressedAtNight = false,
+                unlockCountsAsSeen = false,
+            ),
+        )
     }
 }

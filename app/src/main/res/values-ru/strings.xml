@@ -96,6 +96,8 @@
     <string name="reminder_quiet_all_lights">Не зажигать свет</string>
     <string name="reminder_quiet_all_lights_hint">В это время свет не включается.</string>
     <string name="reminder_quiet_disabled_hint">Выключены (начало = конец).</string>
+    <string name="reminder_unlock_seen">Разблокировка считается прочтением</string>
+    <string name="reminder_unlock_seen_hint">Останавливает напоминание для уже просмотренных уведомлений.</string>
 
     <!-- App rules -->
     <string name="default_color">Цвет по умолчанию</string>

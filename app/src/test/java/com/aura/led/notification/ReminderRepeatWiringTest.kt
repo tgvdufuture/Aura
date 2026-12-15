@@ -18,7 +18,7 @@ class ReminderRepeatWiringTest {
     fun `the reminder tick uses the same gate as the arrival light`() {
         assertTrue(
             "the reminder no longer asks the shared rule",
-            listener.contains("ReminderGate.userIsActive(screenOn, locked) || isSuppressedAtNight()"),
+            listener.contains("ReminderGate.action(screenOn, locked, suppressedAtNight, config.unlockCountsAsSeen)"),
         )
         assertFalse(
             "the reminder is gated on the screen alone again: every tick is skipped while the phone " +

@@ -98,6 +98,8 @@
     <string name="reminder_quiet_all_lights">Silence all lights</string>
     <string name="reminder_quiet_all_lights_hint">No light at all during this window.</string>
     <string name="reminder_quiet_disabled_hint">Off (start = end).</string>
+    <string name="reminder_unlock_seen">Unlock counts as seen</string>
+    <string name="reminder_unlock_seen_hint">Stops the reminder for notifications you have already looked at.</string>
 
     <!-- App rules -->
     <string name="default_color">Default color</string>

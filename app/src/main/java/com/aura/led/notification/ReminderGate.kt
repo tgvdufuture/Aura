@@ -17,4 +17,25 @@ object ReminderGate {
 
     /** True while the screen is on and the device is not locked. A locked screen is not "in use". */
     fun userIsActive(screenOn: Boolean, locked: Boolean): Boolean = screenOn && !locked
+
+    /**
+     * One reminder tick's decision. An unlocked, awake phone means the user has looked at the
+     * notifications: when [unlockCountsAsSeen] is on, the reminder ends for them; when it is off
+     * (the default), the tick only waits, as it always has. A locked screen is never "seen", and
+     * night suppression only pauses flashes.
+     */
+    fun action(
+        screenOn: Boolean,
+        locked: Boolean,
+        suppressedAtNight: Boolean,
+        unlockCountsAsSeen: Boolean,
+    ): ReminderAction {
+        if (userIsActive(screenOn, locked)) {
+            return if (unlockCountsAsSeen) ReminderAction.MARK_SEEN else ReminderAction.WAIT
+        }
+        if (suppressedAtNight) return ReminderAction.WAIT
+        return ReminderAction.FLASH
+    }
 }
+
+enum class ReminderAction { FLASH, WAIT, MARK_SEEN }
