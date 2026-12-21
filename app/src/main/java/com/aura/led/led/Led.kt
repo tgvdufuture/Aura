@@ -14,6 +14,7 @@ import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
 import com.aura.led.root.RootManager
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Frozen after Phase 0. */
 interface LEDController {
@@ -96,7 +97,9 @@ class ShizukuLEDController : LEDController {
          * measured on the POCO X8 Pro (OS4.0.8.0.XPJEUXM, 2026-11-26), the ring blinked through the
          * frames and stayed dark for the whole hold.
          *
-         * Such a version gets the colour itself instead — lit for the full duration, no animation.
+         * Such a version gets the colour itself instead — lit steady for static colours, and
+         * emulated animations (police, rainbow) clear then send the next colour at once, the
+         * only sequence HyperLightsService still applies there.
          */
         private val canDrawFrames: Boolean
             get() = android.os.Build.VERSION.SDK_INT < 37
@@ -120,8 +123,35 @@ class ShizukuLEDController : LEDController {
          */
         private const val CLEAR_SETTLE_MS = 350L
 
+        /**
+         * Settle gap for emulated animations (alert, rainbow) only. Measured on the device
+         * (HyperOS 4): a clear is applied ~30 ms after its call, so sending the colour at once
+         * let the clear land after it and wipe it out (colour lit 31 ms, then dark ~350 ms).
+         * 80 ms lets the clear settle first and keeps the dark gap short enough not to blink.
+         */
+        private const val EMULATED_CLEAR_SETTLE_MS = 80L
+
         /** 20 frames over the 500 ms fade: 25 ms per step, the rate HyperOS 3 has always drawn. */
         private const val FADE_STEPS = 20
+
+        /** Frame interval of the HyperOS 4 recolour animations (no clear between frames). */
+        private const val RECOLOUR_FRAME_MS = 100L
+
+        /** StyleType of the last HyperOS 4 recolour frame; see [nextFrameStyle]. */
+        private val frameStyle = AtomicInteger(Int.MIN_VALUE)
+
+        /**
+         * A styleType above every one sent before, from any controller instance.
+         *
+         * HyperOS 4 only drops a `setCustomLight` whose styleType is not above the last applied
+         * one ("setLedStripLocked: SKIP ... lastStyle=12 style=12"); any higher value reaches the
+         * HAL in place, without a clear. The service keeps that last value across app restarts,
+         * so the counter is seeded from the wall clock (seconds) and only moves up from there.
+         */
+        private fun nextFrameStyle(): Int {
+            val floor = (System.currentTimeMillis() / 1000L).toInt()
+            return frameStyle.updateAndGet { last -> if (last >= floor) last + 1 else floor }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -332,17 +362,42 @@ class ShizukuLEDController : LEDController {
     private fun turnOffLight(): Result<Boolean> =
         setCustomLight(0, MODE_STEADY, ledTimeoutMs.toInt(), 0)
 
-    /** Emulates a looping animation by sending stepped colors until the timeout expires. */
+    /**
+     * Emulates a looping animation by sending stepped colours until the timeout expires.
+     *
+     * Where frames apply (see [canDrawFrames]) each step clears the strip then sends the colour
+     * after [EMULATED_CLEAR_SETTLE_MS]. On HyperOS 4 the clear is only needed because
+     * `setCustomLight` drops a frame whose styleType is not above the last applied one; any
+     * higher styleType recolours the active strip in place through the HAL (measured: style 16
+     * then 17 recoloured with no clear and no skip). Emulated animations there therefore send
+     * every frame with a fresh, increasing styleType ([nextFrameStyle]): no dark gap between the
+     * steps, the hue simply rotates.
+     */
     private fun startEmulated(colors: List<Int>): Result<Boolean> {
         cancelEffects()
         if (colors.isEmpty()) return Result.failure(IllegalArgumentException("Empty animation"))
-        val stepMs = 400L
+        val useShizuku = hasShizukuAccess()
+        val recolour = !canDrawFrames && !useSysfs()
+        if (recolour && !useShizuku && !RootManager.isAvailable()) {
+            return Result.failure(IllegalStateException("Shizuku and root unavailable"))
+        }
+        val stepMs = if (recolour) RECOLOUR_FRAME_MS else 400L
         val dimmed = colors.map { LedAppearance.dim(it, ledBrightnessPercent) }
         animationJob = scope.launch {
             val deadline = System.currentTimeMillis() + ledTimeoutMs
             var i = 0
             while (isActive && System.currentTimeMillis() < deadline) {
-                setCustomLight(dimmed[i % dimmed.size], MODE_STEADY, stepMs.toInt(), 0)
+                if (recolour) {
+                    val style = nextFrameStyle()
+                    val applied = if (useShizuku) {
+                        transactLightBinder(dimmed[i % dimmed.size], MODE_STEADY, ledTimeoutMs.toInt(), 0, style)
+                    } else {
+                        transactLightAsRoot(dimmed[i % dimmed.size], MODE_STEADY, ledTimeoutMs.toInt(), 0, style)
+                    }
+                    applied.onFailure { Log.e("AuraLed", "emulated frame failed", it) }
+                } else {
+                    setWithClear(dimmed[i % dimmed.size], MODE_STEADY, stepMs.toInt(), EMULATED_CLEAR_SETTLE_MS)
+                }
                 delay(stepMs)
                 i++
             }
@@ -352,7 +407,7 @@ class ShizukuLEDController : LEDController {
     }
 
     private fun rainbowColors(): List<Int> =
-        (0 until 360 step 30).map { h -> android.graphics.Color.HSVToColor(floatArrayOf(h.toFloat(), 1f, 1f)) }
+        (0 until 360 step 15).map { h -> android.graphics.Color.HSVToColor(floatArrayOf(h.toFloat(), 1f, 1f)) }
 
     /**
      * Sets a light after clearing the strip, leaving a settle gap between both
@@ -395,12 +450,20 @@ class ShizukuLEDController : LEDController {
      * The clear resets HyperLightsService's same-priority "SKIP" state and the matching
      * onMs keeps the clear's own auto-off timer from preempting the color.
      */
-    private fun setWithClear(color: Int, mode: Int, onMs: Int): Result<Boolean> {
+    private fun setWithClear(
+        color: Int,
+        mode: Int,
+        onMs: Int,
+        settleMs: Long = 0L,
+    ): Result<Boolean> {
         if (!hasShizukuAccess() && !RootManager.isAvailable()) {
             return Result.failure(IllegalStateException("Shizuku and root unavailable"))
         }
+        if (useSysfs()) return SysfsLed.steady(color, onMs.toLong())
         val cleared = transactLight(0, MODE_STEADY, onMs, 0)
         if (cleared.isFailure) return cleared
+        // Block briefly; callers run on background dispatcher threads only.
+        if (settleMs > 0) runCatching { Thread.sleep(settleMs) }
         return transactLight(color, mode, onMs, 0)
     }
 

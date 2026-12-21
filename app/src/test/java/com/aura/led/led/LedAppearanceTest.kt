@@ -207,6 +207,42 @@ class LedAppearanceTest {
         )
     }
 
+    @Test
+    fun `an emulated animation clears then colours without the long dark gap`() {
+        val led = source("app/src/main/java/com/aura/led/led/Led.kt").readText()
+        val block = led.substringAfter("private fun startEmulated(")
+            .substringBefore("private fun rainbowColors")
+
+        assertTrue(
+            "each step clears, waits just long enough for the clear to be applied, then colours",
+            block.contains("setWithClear(dimmed[i % dimmed.size], MODE_STEADY, stepMs.toInt(), EMULATED_CLEAR_SETTLE_MS)") &&
+                !block.contains("setWithSpacedClear(") &&
+                !block.contains("setCustomLight("),
+        )
+        assertTrue(
+            "the short settle belongs to the emulated animations only, not to the one-shot lights",
+            led.contains("EMULATED_CLEAR_SETTLE_MS = 80L") &&
+                led.substringAfter("private fun setWithClear(")
+                    .substringBefore("private fun fade(")
+                    .contains("Thread.sleep(settleMs)"),
+        )
+        assertTrue(
+            "on HyperOS 4 each emulated frame recolours through a fresh increasing styleType, without a clear",
+            block.contains("val recolour = !canDrawFrames && !useSysfs()") &&
+                block.contains("val style = nextFrameStyle()") &&
+                block.contains("transactLightBinder(dimmed[i % dimmed.size], MODE_STEADY, ledTimeoutMs.toInt(), 0, style)") &&
+                block.contains("transactLightAsRoot(dimmed[i % dimmed.size], MODE_STEADY, ledTimeoutMs.toInt(), 0, style)") &&
+                block.contains("RECOLOUR_FRAME_MS"),
+        )
+        assertTrue(
+            "the frame styleType only ever moves up, seeded from the wall clock so a restarted app stays above the service's last style",
+            led.contains("private val frameStyle = AtomicInteger(Int.MIN_VALUE)") &&
+                led.substringAfter("private fun nextFrameStyle(): Int {")
+                    .substringBefore("        }")
+                    .contains("if (last >= floor) last + 1 else floor"),
+        )
+    }
+
     /** Resolves a repository path from the module working directory Gradle uses for unit tests. */
     private fun source(path: String): File {
         val candidates = listOf(File(path), File("../$path"))
