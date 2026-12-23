@@ -228,7 +228,7 @@ class LedAppearanceTest {
         )
         assertTrue(
             "on HyperOS 4 each emulated frame recolours through a fresh increasing styleType, without a clear",
-            block.contains("val recolour = !canDrawFrames && !useSysfs()") &&
+            block.contains("val recolour = recolourInPlace && !useSysfs()") &&
                 block.contains("val style = nextFrameStyle()") &&
                 block.contains("transactLightBinder(dimmed[i % dimmed.size], MODE_STEADY, ledTimeoutMs.toInt(), 0, style)") &&
                 block.contains("transactLightAsRoot(dimmed[i % dimmed.size], MODE_STEADY, ledTimeoutMs.toInt(), 0, style)") &&
@@ -240,6 +240,31 @@ class LedAppearanceTest {
                 led.substringAfter("private fun nextFrameStyle(): Int {")
                     .substringBefore("        }")
                     .contains("if (last >= floor) last + 1 else floor"),
+        )
+    }
+
+    @Test
+    fun `older HyperOS 4 builds keep the clear then colour steps and emulate the charging flash`() {
+        val led = source("app/src/main/java/com/aura/led/led/Led.kt").readText()
+
+        assertTrue(
+            "the in-place recolour is gated on the HyperOS version that accepts it (4.0.3.0 drops the frames)",
+            led.contains("HyperOsBuild.supportsInPlaceRecolour(android.os.Build.VERSION.INCREMENTAL)") &&
+                led.contains("val recolour = recolourInPlace && !useSysfs()"),
+        )
+        assertTrue(
+            "the Charging flash is drawn on HyperOS 4, where MODE_FLASH stops after one flash",
+            led.contains("if (!canDrawFrames) return startFlashing(dimmed)") &&
+                led.substringAfter("private fun startFlashing").substringBefore("private fun startEmulated")
+                    .let { flashing ->
+                        flashing.contains("setWithClear(color, MODE_STEADY, FLASH_STEP_MS.toInt(), EMULATED_CLEAR_SETTLE_MS)") &&
+                            flashing.contains("delay(FLASH_STEP_MS)") &&
+                            flashing.contains("transactLight(0, MODE_STEADY, FLASH_STEP_MS.toInt(), 0)")
+                    },
+        )
+        assertTrue(
+            "HyperOS 3 keeps its own flash mode",
+            led.contains("setWithSpacedClear(dimmed, MODE_FLASH, 1000, 1000)"),
         )
     }
 

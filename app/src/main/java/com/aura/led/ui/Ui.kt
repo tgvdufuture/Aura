@@ -146,8 +146,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 val PALETTE = listOf(
-    "#ffffff", "#fa503e", "#ff9214", "#ffd61d",
-    "#36e86e", "#4cdddd", "#458cff", "#8482ff",
+    "#ffffff", "#ff1f1f", "#ff8c00", "#ffd400",
+    "#00e040", "#00e5ff", "#1a66ff", "#9b2bff",
 )
 
 private val ANIMATION_OPTIONS = listOf(

@@ -137,6 +137,16 @@ class ShizukuLEDController : LEDController {
         /** Frame interval of the HyperOS 4 recolour animations (no clear between frames). */
         private const val RECOLOUR_FRAME_MS = 100L
 
+        /** Lit and dark step of the Charging flash emulated on HyperOS 4. */
+        private const val FLASH_STEP_MS = 1000L
+
+        /**
+         * Whether this phone recolours the lit ring in place on HyperOS 4 (see [HyperOsBuild]).
+         * Only builds from 4.0.8.0 up accepted the fresh styleType frames; 4.0.3.0 showed nothing.
+         */
+        private val recolourInPlace: Boolean
+            get() = !canDrawFrames && HyperOsBuild.supportsInPlaceRecolour(android.os.Build.VERSION.INCREMENTAL)
+
         /** StyleType of the last HyperOS 4 recolour frame; see [nextFrameStyle]. */
         private val frameStyle = AtomicInteger(Int.MIN_VALUE)
 
@@ -233,6 +243,9 @@ class ShizukuLEDController : LEDController {
                 cancelEffects()
                 val dimmed = LedAppearance.dim(color, ledBrightnessPercent)
                 if (useSysfs()) return SysfsLed.breath(dimmed, ledTimeoutMs)
+                // HyperOS 4 lights one second and stops instead of looping (report 2026-12-21,
+                // OS4.0.3.0), so the flash is drawn here: one second lit, one second dark.
+                if (!canDrawFrames) return startFlashing(dimmed)
                 setWithSpacedClear(dimmed, MODE_FLASH, 1000, 1000)
             }
             Animations.RAINBOW -> startEmulated(rainbowColors())
@@ -363,21 +376,49 @@ class ShizukuLEDController : LEDController {
         setCustomLight(0, MODE_STEADY, ledTimeoutMs.toInt(), 0)
 
     /**
+     * Draws the Charging flash on HyperOS 4, where `MODE_FLASH` lights the ring for one second and
+     * stops instead of repeating (report 2026-12-21, OS4.0.3.0). One second lit, one second dark,
+     * for the configured duration; each lit step clears first and waits
+     * [EMULATED_CLEAR_SETTLE_MS], the sequence that sticks on that service.
+     */
+    private fun startFlashing(color: Int): Result<Boolean> {
+        val useShizuku = hasShizukuAccess()
+        if (!useShizuku && !RootManager.isAvailable()) {
+            return Result.failure(IllegalStateException("Shizuku and root unavailable"))
+        }
+        animationJob = scope.launch {
+            val deadline = System.currentTimeMillis() + ledTimeoutMs
+            while (isActive && System.currentTimeMillis() < deadline) {
+                setWithClear(color, MODE_STEADY, FLASH_STEP_MS.toInt(), EMULATED_CLEAR_SETTLE_MS)
+                    .onFailure { Log.e("AuraLed", "flashing frame failed", it) }
+                delay(FLASH_STEP_MS)
+                if (!isActive || System.currentTimeMillis() >= deadline) break
+                transactLight(0, MODE_STEADY, FLASH_STEP_MS.toInt(), 0)
+                    .onFailure { Log.e("AuraLed", "flashing off failed", it) }
+                delay(FLASH_STEP_MS)
+            }
+            if (isActive) turnOffLight()
+        }
+        return Result.success(true)
+    }
+
+    /**
      * Emulates a looping animation by sending stepped colours until the timeout expires.
      *
      * Where frames apply (see [canDrawFrames]) each step clears the strip then sends the colour
-     * after [EMULATED_CLEAR_SETTLE_MS]. On HyperOS 4 the clear is only needed because
-     * `setCustomLight` drops a frame whose styleType is not above the last applied one; any
-     * higher styleType recolours the active strip in place through the HAL (measured: style 16
-     * then 17 recoloured with no clear and no skip). Emulated animations there therefore send
-     * every frame with a fresh, increasing styleType ([nextFrameStyle]): no dark gap between the
-     * steps, the hue simply rotates.
+     * after [EMULATED_CLEAR_SETTLE_MS]. On HyperOS 4.0.8.0 and newer, where [recolourInPlace] is
+     * true, that clear is only needed because `setCustomLight` drops a frame whose styleType is
+     * not above the last applied one; any higher styleType recolours the active strip in place
+     * through the HAL (measured: style 16 then 17 recoloured with no clear and no skip). Emulated
+     * animations there therefore send every frame with a fresh, increasing styleType
+     * ([nextFrameStyle]): no dark gap between the steps, the hue simply rotates. Older HyperOS 4
+     * builds (4.0.3.0) drop those frames and keep the clear-then-colour steps.
      */
     private fun startEmulated(colors: List<Int>): Result<Boolean> {
         cancelEffects()
         if (colors.isEmpty()) return Result.failure(IllegalArgumentException("Empty animation"))
         val useShizuku = hasShizukuAccess()
-        val recolour = !canDrawFrames && !useSysfs()
+        val recolour = recolourInPlace && !useSysfs()
         if (recolour && !useShizuku && !RootManager.isAvailable()) {
             return Result.failure(IllegalStateException("Shizuku and root unavailable"))
         }

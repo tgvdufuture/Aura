@@ -41,8 +41,25 @@ class ColorPaletteFlagTest {
 
     @Test
     fun `the palette comparison does not depend on the casing of the hex`() {
-        assertFalse("a palette colour in upper case is still a palette colour", isCustomColor("#FFD61D"))
+        assertFalse("a palette colour in upper case is still a palette colour", isCustomColor("#FFD400"))
         assertFalse(isCustomColor(PALETTE.first().uppercase()))
+    }
+
+    @Test
+    fun `compact palette swatches are saturated enough to light their own hue`() {
+        PALETTE.filter { it != "#ffffff" }.forEach { hex ->
+            val rgb = hex.removePrefix("#").toInt(16)
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            val max = maxOf(r, g, b)
+            val min = minOf(r, g, b)
+            val saturation = (max - min).toDouble() / max.coerceAtLeast(1)
+            assertTrue(
+                "$hex is washed out (saturation $saturation): the ring would light a pastel shade instead of its colour",
+                saturation >= 0.8,
+            )
+        }
     }
 
     @Test
