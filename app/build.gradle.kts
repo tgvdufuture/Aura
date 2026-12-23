@@ -24,8 +24,8 @@ android {
         applicationId = "com.aura.led"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.8.8"
+        versionCode = 28
+        versionName = "0.8.9"
 
         buildConfigField("String", "POSTHOG_PROJECT_TOKEN", "\"$postHogProjectToken\"")
     }
